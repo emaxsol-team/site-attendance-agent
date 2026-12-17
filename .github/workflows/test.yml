@@ -1,0 +1,30 @@
+name: 테스트
+
+# main에 병합하면 지점 PC에서 바로 실행되므로 병합 전에 Windows에서 시험한다.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: 전송 프로그램
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "pytest>=8,<10"
+      - name: 테스트
+        shell: cmd
+        # 한국어 출력을 확인하는 시험이 있어 콘솔을 UTF-8로 바꾼다.
+        run: |
+          chcp 65001
+          python -X utf8 -m pytest -v tests
