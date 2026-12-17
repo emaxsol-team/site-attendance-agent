@@ -67,7 +67,7 @@ def run(folder, *args, expected=0, wait=True):
 def make_folder(name):
     folder = ROOT / name
     folder.mkdir(parents=True)
-    for file in ['site_attendance_agent.ps1', 'site_attendance_install.bat', 'site_attendance_uninstall.bat']:
+    for file in ['site_attendance_agent.ps1', 'site_attendance_updater.ps1', 'site_attendance_install.bat', 'site_attendance_uninstall.bat']:
         shutil.copyfile(REPO / file, folder / file)
     (folder / 'site_token.txt').write_text('local-test-token', encoding='utf-8')
     return folder
@@ -167,8 +167,12 @@ def run_checks():
         output = run(short, '-Install', '-WhatIf', '-UseSchtasks')
         command = next(line.split(': ', 1)[1] for line in output.splitlines() if 'powershell.exe" -NoProfile' in line)
         assert len(command) <= 261
-        long_folder = make_folder('long' + 'x' * 100)
-        run(long_folder, '-Install', '-WhatIf', '-UseSchtasks', expected=2)
+        # Windows가 ProgramFiles 환경 변수를 되돌리므로 시험 사본에서 설치 위치만 바꾼다.
+        agent = short / 'site_attendance_agent.ps1'
+        text = agent.read_text(encoding='utf-8-sig')
+        assert text.count('$env:ProgramFiles') == 1
+        agent.write_text(text.replace('$env:ProgramFiles', literal('C:\\' + 'x' * 200)), encoding='utf-8-sig')
+        run(short, '-Install', '-WhatIf', '-UseSchtasks', expected=2)
         results.append('설치 WhatIf 무변경/특수문자 인용/schtasks 길이 검증')
 
         readonly = make_folder('readonly')
@@ -253,7 +257,7 @@ def test_install_task_xml_without_registration(tmp_path):
         pytest.skip('Windows PowerShell 시험')
     agent = REPO / 'site_attendance_agent.ps1'
     xml = tmp_path / 'task.xml'
-    script_path = tmp_path / "한글 공장 (시험)'경로" / "site_attendance_agent.ps1"
+    script_path = tmp_path / "한글 공장 (시험)'경로" / "site_attendance_updater.ps1"
     # schtasks 명령을 가로채 XML만 저장한다. 실제 작업은 등록하지 않는다.
     command = (
         "$ErrorActionPreference='Stop'; "
@@ -261,10 +265,10 @@ def test_install_task_xml_without_registration(tmp_path):
         "$a=$s.IndexOf('function Full-Path'); $b=$s.IndexOf('$mutex = $null'); "
         ". ([scriptblock]::Create($s.Substring($a,$b-$a))); "
         "$taskName='test-only'; $utf8=New-Object Text.UTF8Encoding($true); "
-        f"$scriptPath={literal(script_path)}; "
+        f"$updaterPath={literal(script_path)}; "
         f"$configPath={literal(tmp_path / 'site_attendance_agent.config')}; "
         "$UseSchtasks=$false; $plan=Task-Plan; "
-        "if ($plan.Arguments -ne ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+$scriptPath+'\"')) { throw 'bad quoting' }; "
+        "if ($plan.Arguments -ne ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+$updaterPath+'\"')) { throw 'bad quoting' }; "
         f"$capture={literal(xml)}; "
         "function schtasks.exe { $ix=[array]::IndexOf($args,'/XML'); Copy-Item -LiteralPath $args[$ix+1] -Destination $capture; $global:LASTEXITCODE=0 }; "
         "$plan.Modern=$false; Register-AgentTask $plan"
@@ -277,7 +281,7 @@ def test_install_task_xml_without_registration(tmp_path):
     assert tree.findtext('.//t:MultipleInstancesPolicy', namespaces=ns) == 'IgnoreNew'
     assert tree.findtext('.//t:StartWhenAvailable', namespaces=ns) == 'true'
     assert tree.findtext('.//t:UserId', namespaces=ns) == 'S-1-5-18'
-    assert tree.findtext('.//t:Arguments', namespaces=ns).endswith('site_attendance_agent.ps1"')
+    assert tree.findtext('.//t:Arguments', namespaces=ns).endswith('site_attendance_updater.ps1"')
 
 
 def test_server_url_is_required_and_not_hardcoded(tmp_path):
@@ -286,6 +290,7 @@ def test_server_url_is_required_and_not_hardcoded(tmp_path):
         pytest.skip('Windows PowerShell 시험')
     agent = tmp_path / 'site_attendance_agent.ps1'
     shutil.copyfile(REPO / 'site_attendance_agent.ps1', agent)
+    shutil.copyfile(REPO / 'site_attendance_updater.ps1', tmp_path / 'site_attendance_updater.ps1')
     (tmp_path / 'site_token.txt').write_text('local-test-token', encoding='utf-8')
     env = dict(os.environ, EMAXSOL_SITE_ATTENDANCE_DATA_ROOT=str(tmp_path / 'programdata'))
     base = ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(agent)]
