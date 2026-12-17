@@ -42,6 +42,8 @@ $here = [IO.Path]::GetFullPath($here)
 $scriptPath = [IO.Path]::Combine($here, [IO.Path]::GetFileName($scriptPath))
 $utf8 = New-Object Text.UTF8Encoding($true)
 $taskName = "EMAXSOL 지점근태 전송"
+# 서버도 이보다 짧은 토큰은 받지 않는다.
+$minTokenLength = 20
 $explicit = @{}
 foreach ($key in $PSBoundParameters.Keys) { $explicit[$key] = $true }
 
@@ -120,6 +122,52 @@ function Protect-Token([string]$path) {
     }
     # 저장 전에 빈 파일의 ACL부터 제한하여 평문 토큰 노출 구간을 만들지 않는다.
     [IO.File]::SetAccessControl((Native-Path $path), $acl)
+}
+function Get-ClipboardText {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        return [Windows.Forms.Clipboard]::GetText()
+    } catch { return "" }
+}
+# Read-Host -AsSecureString은 Ctrl+V를 붙여 넣기가 아닌 글자 1개로 받으므로 키를 직접 읽는다.
+function Read-Token {
+    Write-Host "지점 토큰을 붙여 넣고 Enter를 누르세요(Ctrl+V 또는 마우스 오른쪽 클릭). 글자 수만큼 *가 표시됩니다."
+    try { [void][Console]::KeyAvailable }
+    catch {
+        # 콘솔 창이 아니면(입력 리디렉션, ISE) 키를 읽을 수 없다.
+        $secure = Read-Host "지점 토큰" -AsSecureString
+        $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $value = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer).Trim() }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+        if ($value.Length -lt $minTokenLength) { throw "토큰이 너무 짧습니다($($value.Length)글자). 설치를 중단합니다." }
+        return $value
+    }
+    while ($true) {
+        $value = ""
+        while ($true) {
+            $key = [Console]::ReadKey($true)
+            if ($key.Key -eq [ConsoleKey]::Enter) { break }
+            if ($key.Key -eq [ConsoleKey]::Backspace) {
+                if ($value.Length) {
+                    $value = $value.Substring(0, $value.Length - 1)
+                    [Console]::Write("`b `b")
+                }
+                continue
+            }
+            $text = [string]$key.KeyChar
+            if ([int]$key.KeyChar -eq 22) { $text = [string](Get-ClipboardText) }
+            # 토큰에는 공백이 없다. 함께 복사된 공백·줄바꿈과 방향키 같은 제어 문자는 버린다.
+            $text = $text -replace '[\s\p{C}]', ''
+            $value += $text
+            [Console]::Write("*" * $text.Length)
+        }
+        [Console]::WriteLine()
+        if ($value.Length -ge $minTokenLength) {
+            Write-Host "토큰 $($value.Length)글자를 입력했습니다."
+            return $value
+        }
+        Write-Host "토큰이 너무 짧습니다($($value.Length)글자). 전체를 복사해 다시 붙여 넣으세요. 취소하려면 Ctrl+C를 누르세요."
+    }
 }
 function Task-Plan {
     $exe = [IO.Path]::Combine($PSHOME, "powershell.exe")
@@ -280,11 +328,11 @@ try {
         $principal = New-Object Security.Principal.WindowsPrincipal($identity)
         if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "관리자 권한으로 설치하세요." }
         if (-not [IO.Directory]::Exists((Native-Path $WatchDir))) { throw "출입기록 폴더가 없습니다: $WatchDir" }
-        if (-not $Token -and -not [IO.File]::Exists((Native-Path $TokenFile))) {
-            $secure = Read-Host "지점 토큰을 붙여 넣으세요(입력은 숨겨집니다)" -AsSecureString
-            $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-            try { $Token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
-            finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+        if (-not $Token) {
+            $savedLength = 0
+            if ([IO.File]::Exists((Native-Path $TokenFile))) { $savedLength = [IO.File]::ReadAllText((Native-Path $TokenFile), $utf8).Trim().Length }
+            if ($savedLength -ge $minTokenLength) { Write-Host "저장된 지점 토큰을 그대로 사용합니다($($savedLength)글자)." }
+            else { $Token = Read-Token }
         }
         if ($Token) {
             if (-not $explicit.ContainsKey("TokenFile") -and -not (Writable-Folder ([IO.Path]::GetDirectoryName($TokenFile)))) {
