@@ -1,0 +1,11 @@
+# 공개 저장소: 토큰·출입기록·실행 중 생기는 파일은 올리지 않는다.
+site_token.txt
+*.csv
+*.config
+*.state
+*.state.*
+*.log
+*.log.*
+site_attendance_sent.json
+__pycache__/
+.pytest_cache/
