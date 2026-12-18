@@ -88,6 +88,64 @@ flowchart TD
 
 내려받은 폴더의 `site_attendance_uninstall.bat`를 더블클릭합니다. 폴더를 지웠다면 ZIP을 다시 받아 압축을 풀고 실행하세요. 예약 작업만 삭제되며 설정·토큰·기록 파일은 남습니다. PC를 폐기하거나 다른 용도로 쓸 때는 설치 폴더도 지우세요.
 
+## NAS 백업(선택)
+
+인트라넷 전송과 별도로, 출입기록 폴더를 본사 NAS에 10분마다 그대로 복사합니다. 전송 프로그램이나 서버에 문제가 생겨도 원본 파일이 NAS에 남습니다. 본사 공유기에 VPN이 없어도 되도록 Tailscale로 연결합니다.
+
+```
+지점 PC ─ Tailscale ─ 본사 통로 PC ─ 사내망 ─ NAS
+```
+
+### 본사에서 한 번만 할 일
+1. **Tailscale 관리 화면 → Access controls**에 아래 규칙을 넣습니다. `192.168.0.10`은 실제 NAS 주소로 바꿉니다. 지점 PC는 NAS 파일 공유(445)에만 접속할 수 있습니다.
+   ```json
+   {
+     "tagOwners": {
+       "tag:site-backup": ["autogroup:admin"],
+       "tag:hq-router": ["autogroup:admin"]
+     },
+     "acls": [
+       { "action": "accept", "src": ["autogroup:admin"], "dst": ["*:*"] },
+       { "action": "accept", "src": ["tag:site-backup"], "dst": ["192.168.0.10:445"] }
+     ],
+     "autoApprovers": { "routes": { "192.168.0.10/32": ["tag:hq-router"] } }
+   }
+   ```
+2. **본사 통로 PC**(항상 켜져 있는 Windows PC)에 Tailscale을 설치하고, 관리자 명령 프롬프트에서 NAS 주소 하나만 공개합니다. 절전 모드는 끕니다.
+   ```
+   tailscale up --unattended --advertise-tags=tag:hq-router --advertise-routes=192.168.0.10/32
+   ```
+3. **NAS**에서 지점마다 계정과 폴더를 만들고, 각 계정은 자기 지점 폴더에만 쓰기 권한을 줍니다. NAS의 Windows 파일 공유(SMB)를 켭니다.
+4. **Tailscale 관리 화면 → Settings → Keys**에서 지점 설치용 인증 키를 만듭니다. Reusable 켜기, Tags에 `tag:site-backup` 지정, 만료는 설치 기간만큼 짧게 둡니다. 태그가 붙은 PC는 연결이 만료되지 않습니다.
+
+회사에서 Tailscale을 쓰려면 유료 요금제가 필요할 수 있습니다. 도입 전에 요금제와 회사 보안 승인을 확인하세요.
+
+### 지점 PC 설치
+준비할 것: Windows 10 이상, 관리자 권한, 출입기록 폴더, 인증 키, 그 지점의 NAS 폴더·계정·비밀번호
+
+1. 위 ZIP을 받아 압축을 풀고 `site_backup_install.bat`를 더블클릭합니다.
+2. 묻는 순서대로 입력합니다.
+
+   | 순서 | 묻는 내용 | 입력 |
+   |---|---|---|
+   | 1 | 출입기록 폴더 | 전송 프로그램이 설치돼 있으면 같은 폴더가 표시되니 Enter |
+   | 2 | Tailscale 인증 키 | 붙여 넣기. Tailscale이 없으면 먼저 자동 설치합니다. 이미 연결된 PC는 묻지 않습니다 |
+   | 3 | NAS 폴더 | 예: `\\192.168.0.10\출입기록백업\순천공장` |
+   | 4 | NAS 계정·비밀번호 | 그 지점 계정 |
+
+3. `NAS에 쓰기를 확인했습니다.`와 `완료:` 문구가 나오면 끝입니다. NAS 폴더에 파일이 생겼는지 확인합니다.
+
+- 지점에서 지운 파일도 NAS에서는 지우지 않습니다. 바뀐 파일은 새 내용으로 덮어씁니다.
+- 기록은 `C:\Program Files\EMAXSOL\site_backup\site_backup.log`에 남습니다. NAS 비밀번호는 이 PC에서만 풀리게 암호화해 관리자만 읽을 수 있는 폴더에 저장합니다.
+- 백업 프로그램은 자동 업데이트되지 않습니다. 고치면 지점마다 다시 설치합니다.
+- 제거는 `site_backup_uninstall.bat`입니다. 예약 작업과 설치 폴더를 지우고, 원하면 Tailscale 연결도 끊습니다.
+
+| 증상 | 확인할 것 |
+|---|---|
+| `NAS에 연결할 수 없습니다` | 본사 통로 PC 전원, 지점 PC의 Tailscale 연결, 관리 화면에서 경로 승인 |
+| `NAS 계정 또는 비밀번호가 틀렸습니다` | NAS 계정을 확인하고 다시 설치 |
+| 지점 PC와 본사 NAS가 같은 주소 대역(예: 둘 다 192.168.0.x) | NAS와 같은 주소를 쓰는 기기가 지점에 없으면 그대로 됩니다. 있으면 NAS 주소를 바꾸세요 |
+
 ## 프로그램을 수정할 때
 
 > **주의:** `main`에 병합한 전송 프로그램은 모든 지점 PC에서 최고 권한(SYSTEM)으로 바로 실행됩니다.
