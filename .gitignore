@@ -10,3 +10,4 @@ site_attendance_sent.json
 __pycache__/
 .pytest_cache/
 site_backup.config.json
+site_backup_nas.txt

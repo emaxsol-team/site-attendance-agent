@@ -91,3 +91,26 @@ Unprotect-Secret $secret
 ''')
     assert output.splitlines() == [
         '\\\\192.168.0.10\\출입기록백업', '\\\\nas\\share', 'bad-unc', 'bad-root', 'bad-relative', 'p@ss word 한글']
+
+
+def test_branch_is_chosen_from_existing_folders(tmp_path):
+    base = tmp_path / '지점별 근태'
+    for name in ['정읍', '순천', '대전', '.숨김']:
+        (base / name).mkdir(parents=True)
+    (base / '메모.txt').write_text('x', encoding='utf-8')
+    empty = tmp_path / '빈 폴더'
+    empty.mkdir()
+    output = ps(f'''
+. {literal(SCRIPT)}
+$names = Get-BranchFolders {literal(base)}
+$names -join ','
+# 잘못된 번호, 확인 거절, 다시 선택 후 확인 순서로 답한다.
+$answers = New-Object System.Collections.Queue
+foreach ($a in @('9', 'abc', '3', 'n', '2', 'y')) {{ $answers.Enqueue($a) }}
+Select-Branch $names {{ param($text) $answers.Dequeue() }}
+"left=$($answers.Count)"
+try {{ Get-BranchFolders {literal(empty)} }} catch {{ 'no-branch' }}
+try {{ Get-BranchFolders {literal(tmp_path / 'missing')} }} catch {{ 'no-base' }}
+''')
+    lines = [line for line in output.splitlines() if line and '번호' not in line and '선택' not in line and ')' not in line]
+    assert lines == ['대전,순천,정읍', '순천', 'left=0', 'no-branch', 'no-base']

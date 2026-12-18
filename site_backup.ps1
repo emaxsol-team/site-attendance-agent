@@ -253,6 +253,31 @@ function Invoke-Backup($config) {
     return $code
 }
 
+# 지점 폴더는 NAS에 미리 만들어 둔 것 중에서만 고른다. 경로를 직접 입력하면 오타로 다른 지점과 섞일 수 있다.
+function Get-BranchFolders([string]$base) {
+    if (-not [IO.Directory]::Exists($base)) { throw "NAS에서 지점별 폴더 위치를 찾을 수 없습니다: $base" }
+    $names = @([IO.Directory]::GetDirectories($base) | ForEach-Object { New-Object IO.DirectoryInfo($_) } |
+        Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::Hidden) -and -not $_.Name.StartsWith(".") } |
+        ForEach-Object { $_.Name } | Sort-Object)
+    if (-not $names.Count) { throw "지점 폴더가 없습니다. NAS에 지점 폴더를 먼저 만드세요: $base" }
+    return ,$names
+}
+function Select-Branch([string[]]$names, [scriptblock]$ask) {
+    if (-not $ask) { $ask = { param($text) Read-Host $text } }
+    $menu = for ($i = 0; $i -lt $names.Count; $i++) { "$($i + 1)) $($names[$i])" }
+    Write-Host ($menu -join "  ")
+    while ($true) {
+        $answer = ([string](& $ask "이 PC의 지점 번호를 선택하세요")).Trim()
+        $number = 0
+        if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $names.Count) {
+            $name = $names[$number - 1]
+            $confirm = ([string](& $ask "[$name] 폴더로 백업합니다. 맞습니까? (y/N)")).Trim()
+            if ($confirm -eq "y" -or $confirm -eq "Y") { return $name }
+            Write-Host "다시 선택하세요."
+        } else { Write-Host "목록에 있는 번호를 입력하세요." }
+    }
+}
+
 # 시험에서 함수만 불러 쓸 때(. .\site_backup.ps1)는 여기서 멈춘다.
 if ($MyInvocation.InvocationName -eq ".") { return }
 
@@ -298,17 +323,31 @@ try {
 
         Connect-Tailscale
 
-        $destination = (Read-Host "NAS의 이 지점 폴더를 입력하세요(예: \\192.168.0.10\출입기록백업\순천공장)").Trim().Trim('"').TrimEnd("\")
-        $root = Get-ShareRoot $destination
+        # 회사 내부 주소라 코드에 두지 않는다. 다시 설치하면 이전 값을, 처음이면 배포 폴더의 site_backup_nas.txt를 기본값으로 쓴다.
+        $defaultBase = ""
+        if ([IO.File]::Exists($configPath)) {
+            try { $defaultBase = [IO.Path]::GetDirectoryName((ConvertFrom-Json ([IO.File]::ReadAllText($configPath, $utf8))).Destination) } catch { }
+        }
+        $baseFile = [IO.Path]::Combine($here, "site_backup_nas.txt")
+        if (-not $defaultBase -and [IO.File]::Exists($baseFile)) {
+            $defaultBase = @([IO.File]::ReadAllLines($baseFile, $utf8) | Where-Object { $_.Trim() })[0]
+            if ($defaultBase) { $defaultBase = $defaultBase.Trim() }
+        }
+        $prompt = "NAS에서 지점 폴더들이 들어 있는 위치를 입력하세요(예: \\192.168.0.10\출입기록백업)"
+        if ($defaultBase) { $prompt += "(그대로 쓰려면 Enter) [$defaultBase]" }
+        $base = (Read-Host $prompt).Trim().Trim('"').TrimEnd("\")
+        if (-not $base) { $base = $defaultBase.TrimEnd("\") }
+        $root = Get-ShareRoot $base
         # 계정 없이 들어가는 공유 폴더도 있으므로 빈 값을 허용한다. 그때는 PC 자신의 권한으로 접속한다.
         $user = (Read-Host "이 지점의 NAS 계정 이름(계정 없이 들어가는 폴더면 Enter)").Trim()
         $password = ""
         if ($user) { $password = Read-Secret "NAS 비밀번호" 1 -KeepSpaces }
 
-        Write-Host "NAS 연결을 시험합니다..."
+        Write-Host "NAS에 연결합니다..."
         if ($user) { Connect-Share $root $user $password }
         try {
-            [void][IO.Directory]::CreateDirectory($destination)
+            $branch = Select-Branch (Get-BranchFolders $base)
+            $destination = [IO.Path]::Combine($base, $branch)
             $probe = [IO.Path]::Combine($destination, ".site_backup_probe_" + [guid]::NewGuid().ToString("N"))
             try { [IO.File]::WriteAllText($probe, "") ; [IO.File]::Delete($probe) }
             catch { throw "NAS 폴더에 쓸 수 없습니다. 이 계정에 쓰기 권한이 있는지 확인하세요: $destination" }
