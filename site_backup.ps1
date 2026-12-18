@@ -300,18 +300,19 @@ try {
 
         $destination = (Read-Host "NAS의 이 지점 폴더를 입력하세요(예: \\192.168.0.10\출입기록백업\순천공장)").Trim().Trim('"').TrimEnd("\")
         $root = Get-ShareRoot $destination
-        $user = (Read-Host "이 지점의 NAS 계정 이름").Trim()
-        if (-not $user) { throw "NAS 계정 이름이 없습니다." }
-        $password = Read-Secret "NAS 비밀번호" 1 -KeepSpaces
+        # 계정 없이 들어가는 공유 폴더도 있으므로 빈 값을 허용한다. 그때는 PC 자신의 권한으로 접속한다.
+        $user = (Read-Host "이 지점의 NAS 계정 이름(계정 없이 들어가는 폴더면 Enter)").Trim()
+        $password = ""
+        if ($user) { $password = Read-Secret "NAS 비밀번호" 1 -KeepSpaces }
 
         Write-Host "NAS 연결을 시험합니다..."
-        Connect-Share $root $user $password
+        if ($user) { Connect-Share $root $user $password }
         try {
             [void][IO.Directory]::CreateDirectory($destination)
             $probe = [IO.Path]::Combine($destination, ".site_backup_probe_" + [guid]::NewGuid().ToString("N"))
             try { [IO.File]::WriteAllText($probe, "") ; [IO.File]::Delete($probe) }
             catch { throw "NAS 폴더에 쓸 수 없습니다. 이 계정에 쓰기 권한이 있는지 확인하세요: $destination" }
-        } finally { Disconnect-Share $root }
+        } finally { if ($user) { Disconnect-Share $root } }
         Write-Host "NAS에 쓰기를 확인했습니다."
 
         [void][IO.Directory]::CreateDirectory($script:dataDir)
@@ -319,12 +320,35 @@ try {
         $target = [IO.Path]::Combine($script:dataDir, "site_backup.ps1")
         $self = [IO.Path]::GetFullPath($MyInvocation.MyCommand.Path)
         if ($self -ne $target) { [IO.File]::Copy($self, $target, $true) }
-        $config = [ordered]@{ Source = $source; Destination = $destination; User = $user; Password = (Protect-Secret $password) }
+        $config = [ordered]@{ Source = $source; Destination = $destination; User = $user; Password = "" }
+        if ($user) { $config.Password = Protect-Secret $password }
         $password = $null
         [IO.File]::WriteAllText($configPath, (ConvertTo-Json $config), $utf8)
         Register-BackupTask $target
         $script:logPath = [IO.Path]::Combine($script:dataDir, "site_backup.log")
-        Write-BackupLog "설치 완료. 지금 한 번 복사하여 결과를 확인합니다."
+        Write-BackupLog "설치 완료. 예약 작업(SYSTEM)으로 지금 한 번 복사하여 결과를 확인합니다."
+        # 설치한 관리자 계정이 아니라 실제로 매번 실행될 SYSTEM 권한으로 NAS에 써지는지 확인한다.
+        $before = (Get-ScheduledTaskInfo -TaskName $taskName).LastRunTime
+        Start-ScheduledTask -TaskName $taskName
+        $deadline = (Get-Date).AddMinutes(10)
+        do {
+            Start-Sleep -Seconds 2
+            $info = Get-ScheduledTaskInfo -TaskName $taskName
+            $running = (Get-ScheduledTask -TaskName $taskName).State -eq "Running"
+        } while (($running -or $info.LastRunTime -eq $before) -and (Get-Date) -lt $deadline)
+        if ($running -or $info.LastRunTime -eq $before) {
+            Write-Warning "복사가 아직 끝나지 않았습니다. 잠시 후 site_backup.log를 확인하세요."
+            exit 0
+        }
+        $last = ""
+        if ([IO.File]::Exists($script:logPath)) { $last = @([IO.File]::ReadAllLines($script:logPath, $utf8))[-1] }
+        if ($info.LastTaskResult -ne 0) {
+            $hint = ""
+            if (-not $user) { $hint = " 계정 없이 접속하는 폴더는 SYSTEM 권한에서 막힐 수 있습니다. NAS 계정을 만들어 다시 설치하세요." }
+            throw "예약 작업(SYSTEM)에서 복사하지 못했습니다. 마지막 기록: $last$hint"
+        }
+        Write-Host "예약 작업(SYSTEM) 복사를 확인했습니다: $last"
+        exit 0
     }
 
     $script:logPath = [IO.Path]::Combine($script:dataDir, "site_backup.log")
