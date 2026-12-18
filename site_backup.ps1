@@ -117,7 +117,7 @@ function Get-ClipboardText {
 }
 # 전송 프로그램의 Read-Token과 같은 방식이다. Read-Host -AsSecureString은 Ctrl+V를 글자 1개로 받는다.
 function Read-Secret([string]$label, [int]$minLength, [switch]$KeepSpaces) {
-    Write-Host "$label을(를) 입력하고 Enter를 누르세요(붙여 넣기: Ctrl+V 또는 마우스 오른쪽 클릭). 글자 수만큼 *가 표시됩니다."
+    Write-Host "[$label] 입력 후 Enter를 누르세요(붙여 넣기: Ctrl+V 또는 마우스 오른쪽 클릭). 글자 수만큼 *가 표시됩니다."
     try { [void][Console]::KeyAvailable }
     catch {
         $secure = Read-Host $label -AsSecureString
@@ -125,7 +125,7 @@ function Read-Secret([string]$label, [int]$minLength, [switch]$KeepSpaces) {
         try { $value = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
         if (-not $KeepSpaces) { $value = $value.Trim() }
-        if ($value.Length -lt $minLength) { throw "$label이(가) 너무 짧습니다. 설치를 중단합니다." }
+        if ($value.Length -lt $minLength) { throw "[$label] 너무 짧습니다. 설치를 중단합니다." }
         return $value
     }
     $drop = '[\s\p{C}]'
