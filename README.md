@@ -15,6 +15,9 @@
 - 지점 토큰: 인트라넷 **지점 근태 → 설정·수신 내역**에서 발급합니다. 지점마다 다르며, 다른 사람에게 보이지 않게 관리하세요.
 
 ### 설치 순서
+
+![지점 출입기록 자동 전송 프로그램 실제 화면 설치 가이드](docs/install-guide.png)
+
 1. [ZIP 파일을 내려받아](https://github.com/emaxsol-team/site-attendance-agent/archive/refs/heads/main.zip) 아무 곳에나 압축을 풉니다. **압축을 풀지 않고 실행하면 설치되지 않습니다.**
 2. `site_attendance_install.bat`를 더블클릭하고 관리자 권한 요청을 허용합니다.
 3. 화면에서 묻는 순서대로 입력합니다.
